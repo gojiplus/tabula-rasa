@@ -80,6 +80,11 @@ class StatisticalEncoder(nn.Module):
                     ],
                     dtype=torch.float32,
                 )
+                # A small table leaves some statistics undefined: the spread
+                # needs 2 rows, the skewness 3, the kurtosis 4. Read an
+                # undefined one as 0 (no spread, normal shape), or one NaN
+                # would make every output NaN.
+                features = torch.nan_to_num(features, nan=0.0)
 
                 embedding = self.numeric_encoder(features)
                 column_embeddings.append(embedding)
