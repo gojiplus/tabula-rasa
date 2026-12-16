@@ -9,6 +9,7 @@ from .. import (
     AdvancedStatSketch,
     ProductionTableQA,
     ProductionTrainer,
+    Query,
 )
 from ..__version__ import __version__
 
@@ -70,29 +71,68 @@ def train(data_path, model_name, epochs, train_samples, val_samples, batch_size,
 
 @cli.command()
 @click.argument("data_path", type=click.Path(exists=True))
-@click.argument("question")
-def query(data_path, question):
-    """Execute a query on a CSV file (without training)."""
-    click.echo(f"Loading data from {data_path}...")
+@click.option(
+    "--type",
+    "query_type",
+    type=click.Choice(["aggregate", "conditional", "filter", "group_by"]),
+    default="aggregate",
+    show_default=True,
+    help="Kind of query",
+)
+@click.option("--column", help="Column to aggregate")
+@click.option(
+    "--aggregation",
+    type=click.Choice(["mean", "sum", "count", "std", "min", "max", "percentile"]),
+    help="Aggregation to apply",
+)
+@click.option("--condition", help='Row condition, such as "price > 100"')
+@click.option("--percentile", type=click.FloatRange(0, 1), help="Quantile for percentile")
+@click.option("--group-by", help="Column to group by")
+def query(data_path, query_type, column, aggregation, condition, percentile, group_by):
+    """Execute a structured query on a CSV file (without training).
+
+    The executor takes structured queries, not free text, so the query is given
+    as options: --column price --aggregation mean.
+    """
+    needs = {
+        "aggregate": ("column", "aggregation"),
+        "conditional": ("column", "aggregation", "condition"),
+        "filter": ("condition",),
+        "group_by": ("column", "aggregation", "group_by"),
+    }[query_type]
+    given = {
+        "column": column,
+        "aggregation": aggregation,
+        "condition": condition,
+        "group_by": group_by,
+    }
+    missing = [name for name in needs if given[name] is None]
+    if aggregation == "percentile" and percentile is None:
+        missing.append("percentile")
+    if missing:
+        flags = ", ".join("--" + name.replace("_", "-") for name in missing)
+        raise click.UsageError(f"--type {query_type} needs {flags}")
+
     df = pd.read_csv(data_path)
-
-    click.echo("Extracting statistical sketch...")
-    sketcher = AdvancedStatSketch()
-    _ = sketcher.extract(df, table_name="table")
-
-    # For simple queries, try to execute directly
-    _ = AdvancedQueryExecutor(df)
-
-    click.echo(f"\nQuestion: {question}")
-    click.echo("Note: This is a direct execution. For ML-based inference, train a model first.")
+    result = AdvancedQueryExecutor(df).execute(
+        Query(
+            query_type=query_type,
+            target_column=column,
+            aggregation=aggregation,
+            condition=condition,
+            percentile=percentile,
+            group_by=group_by,
+        )
+    )
+    click.echo(result)
 
 
 @cli.command()
 @click.argument("model_path", type=click.Path(exists=True))
 @click.argument("data_path", type=click.Path(exists=True))
 @click.argument("question")
-def inference(model_path, _data_path, question):
-    """Run inference with a trained model."""
+def inference(model_path, data_path, question):
+    """Answer a question about a CSV file with a trained model."""
     click.echo(f"Loading model from {model_path}...")
     checkpoint = torch.load(model_path, map_location="cpu")
 
@@ -100,7 +140,8 @@ def inference(model_path, _data_path, question):
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
 
-    sketch = checkpoint["sketch"]
+    # The question is about this file, not the table the model was trained on.
+    sketch = AdvancedStatSketch().extract(pd.read_csv(data_path), table_name="table")
 
     click.echo(f"\nQuestion: {question}")
 
