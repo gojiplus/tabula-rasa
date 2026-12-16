@@ -166,11 +166,14 @@ tabula-rasa analyze data.csv
 # Train a model
 tabula-rasa train data.csv --epochs 10 --output model.pt
 
-# Run inference with a trained model
+# Answer a question about data.csv with a trained model
 tabula-rasa inference model.pt data.csv "What is the average price?"
 
-# Execute a query directly on a CSV file (without training)
-tabula-rasa query data.csv "What is the average price?"
+# Execute a structured query directly on a CSV file (without training)
+tabula-rasa query data.csv --column price --aggregation mean
+tabula-rasa query data.csv --type filter --condition "price > 100"
+tabula-rasa query data.csv --type group_by --group-by category \
+  --column price --aggregation mean
 ```
 
 ### Python API

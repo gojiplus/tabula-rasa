@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- `tabula-rasa inference` crashed on every call with "unexpected keyword
+  argument 'data_path'". A lint fix had renamed the parameter to `_data_path`,
+  which click cannot match. It now answers from the sketch of the given CSV,
+  not the table the model was trained on.
+
+### Changed
+- `tabula-rasa query` executes a structured query given as options, such as
+  `--column price --aggregation mean`. It accepted a free-text question,
+  printed it back, and computed nothing.
+
 ## [0.1.0] - 2024-11-19
 
 ### Added
