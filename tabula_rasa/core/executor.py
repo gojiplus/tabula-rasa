@@ -125,20 +125,14 @@ class AdvancedQueryExecutor:
         Returns:
             The aggregate.
         """
-        if query.aggregation == "mean":
-            return float(values.mean())
-        elif query.aggregation == "sum":
-            return float(values.sum())
-        elif query.aggregation == "count":
+        if query.aggregation == "count":
             return float(len(values))
-        elif query.aggregation == "std":
-            return float(values.std())
-        elif query.aggregation == "min":
-            return float(values.min())
-        elif query.aggregation == "max":
-            return float(values.max())
+        if query.aggregation == "percentile":
+            result = values.quantile(cast(float, query.percentile))
         else:
-            return float(values.quantile(cast(float, query.percentile)))
+            result = getattr(values, query.aggregation)()
+        # A nullable column (Int64) gives pd.NA, not NaN, for an empty subset.
+        return float("nan") if pd.isna(result) else float(result)
 
     def _parse_condition(self, condition: str) -> pd.Series:
         """

@@ -158,3 +158,11 @@ class TestAggregationRules:
 
         with pytest.raises(ValueError, match="ggregation|percentile"):
             AdvancedQueryExecutor(df).execute(query)
+
+    @pytest.mark.parametrize("aggregation", ["mean", "std", "min", "max"])
+    def test_no_matches_in_a_nullable_column_is_nan(self, aggregation):
+        # pandas gives pd.NA, not NaN, for these on an empty Int64 subset.
+        df = pd.DataFrame({"x": pd.Series([1, 2], dtype="Int64")})
+        query = Query("conditional", "x", aggregation, condition="x > 3")
+
+        assert np.isnan(AdvancedQueryExecutor(df).execute(query))

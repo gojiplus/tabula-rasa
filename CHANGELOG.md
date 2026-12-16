@@ -30,7 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Conditions must match `column op number` in full. `price > 1e2` was read as
   `price > 1`, a second clause was dropped, and a negative threshold was an
   error, which also dropped those questions from generated training data.
-- A conditional count with no matching rows was NaN; it is 0.
+- A conditional count with no matching rows was NaN; it is 0. Other
+  aggregates of no rows are NaN, for nullable columns too.
+- Known limit: aggregate and conditional results are 64-bit floats, so
+  integers beyond 2**53 lose precision there; group-by results keep pandas'
+  types.
 - `inference` failed to load any checkpoint trained on a table with a
   categorical column.
 - On a table with fewer than four rows, undefined shape statistics made every
