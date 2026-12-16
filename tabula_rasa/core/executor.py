@@ -2,9 +2,13 @@
 
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
+
+AGGREGATIONS = ("mean", "sum", "count", "std", "min", "max", "percentile")
+_NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+_CONDITION = re.compile(rf"(\w+)\s*(>=|<=|==|!=|>|<)\s*({_NUMBER})")
 
 
 @dataclass
@@ -48,6 +52,8 @@ class AdvancedQueryExecutor:
         Raises:
             ValueError: If query type is unknown
         """
+        if query.query_type != "filter":
+            self._check_aggregation(query)
         if query.query_type == "aggregate":
             return self._execute_aggregate(query)
         elif query.query_type == "conditional":
@@ -61,41 +67,12 @@ class AdvancedQueryExecutor:
 
     def _execute_aggregate(self, query: Query) -> float:
         """Execute aggregation query."""
-        col_data = self.df[query.target_column]
-
-        if query.aggregation == "mean":
-            return float(col_data.mean())
-        elif query.aggregation == "sum":
-            return float(col_data.sum())
-        elif query.aggregation == "count":
-            return float(len(col_data))
-        elif query.aggregation == "std":
-            return float(col_data.std())
-        elif query.aggregation == "min":
-            return float(col_data.min())
-        elif query.aggregation == "max":
-            return float(col_data.max())
-        elif query.aggregation == "percentile":
-            return float(col_data.quantile(query.percentile))
-        else:
-            raise ValueError(f"Unknown aggregation: {query.aggregation}")
+        return self._aggregate(self.df[query.target_column], query)
 
     def _execute_conditional(self, query: Query) -> float:
         """Execute conditional aggregation (e.g., mean of X where Y > 10)."""
         mask = self._parse_condition(query.condition)
-        filtered_data = self.df[mask][query.target_column]
-
-        if len(filtered_data) == 0:
-            return float("nan")
-
-        if query.aggregation == "mean":
-            return float(filtered_data.mean())
-        elif query.aggregation == "count":
-            return float(len(filtered_data))
-        elif query.aggregation == "std":
-            return float(filtered_data.std())
-        else:
-            raise ValueError(f"Unknown aggregation: {query.aggregation}")
+        return self._aggregate(self.df[mask][query.target_column], query)
 
     def _execute_filter(self, query: Query) -> int:
         """Execute filter query (count matching rows)."""
@@ -105,37 +82,87 @@ class AdvancedQueryExecutor:
     def _execute_group_by(self, query: Query) -> dict:
         """Execute group-by aggregation."""
         grouped = self.df.groupby(query.group_by)[query.target_column]
+        # pandas' own grouped reductions: exact integer sums, compensated
+        # float sums, and nullable columns, which a per-group Python loop lost.
+        if query.aggregation == "percentile":
+            return grouped.quantile(cast(float, query.percentile)).to_dict()
+        if query.aggregation == "count":
+            # A count is of rows, as for the other query types.
+            return grouped.size().to_dict()
+        return grouped.agg(query.aggregation).to_dict()
 
-        if query.aggregation == "mean":
-            return grouped.mean().to_dict()
-        elif query.aggregation == "count":
-            return grouped.count().to_dict()
-        elif query.aggregation == "sum":
-            return grouped.sum().to_dict()
-        else:
+    def _check_aggregation(self, query: Query) -> None:
+        """Reject an aggregation before any data is touched.
+
+        Checking here, not where it is applied, means a group-by with no
+        groups still reports a bad aggregation.
+
+        Args:
+            query: The query to check.
+
+        Raises:
+            ValueError: If the aggregation is unknown, or is a percentile
+                with none given. After this, ``query.percentile`` is a float
+                wherever it is used, which the casts below rely on.
+        """
+        if query.aggregation not in AGGREGATIONS:
             raise ValueError(f"Unknown aggregation: {query.aggregation}")
+        if query.aggregation == "percentile" and query.percentile is None:
+            raise ValueError("The percentile aggregation needs a percentile")
+
+    def _aggregate(self, values: pd.Series, query: Query) -> float:
+        """Apply the query's aggregation to a column, or a subset of one.
+
+        Aggregate and conditional queries share this; group-by applies the
+        same aggregations with pandas' grouped reductions. The aggregation has
+        been checked by ``_check_aggregation``. An empty subset counts and sums
+        to 0 and has no mean, spread or extremes (NaN).
+
+        Args:
+            values: The values to aggregate.
+            query: The query naming the aggregation.
+
+        Returns:
+            The aggregate.
+        """
+        if query.aggregation == "mean":
+            return float(values.mean())
+        elif query.aggregation == "sum":
+            return float(values.sum())
+        elif query.aggregation == "count":
+            return float(len(values))
+        elif query.aggregation == "std":
+            return float(values.std())
+        elif query.aggregation == "min":
+            return float(values.min())
+        elif query.aggregation == "max":
+            return float(values.max())
+        else:
+            return float(values.quantile(cast(float, query.percentile)))
 
     def _parse_condition(self, condition: str) -> pd.Series:
         """
         Parse condition string into boolean mask.
 
         Args:
-            condition: String like "column > 10" or "price <= 100.5"
+            condition: String like "column > 10" or "price <= 1.5e2"
 
         Returns:
             Boolean Series mask
 
         Raises:
-            ValueError: If condition cannot be parsed
+            ValueError: If condition cannot be parsed, or names no column
         """
-        # Support operators: >, <, >=, <=, ==, !=
-        pattern = r"(\w+)\s*(>|<|>=|<=|==|!=)\s*([0-9.]+)"
-        match = re.match(pattern, condition.strip())
+        # The whole string must match: a prefix match read "price > 1e2" as
+        # "price > 1" and dropped the second clause of a compound condition.
+        match = _CONDITION.fullmatch(condition.strip())
 
         if not match:
             raise ValueError(f"Cannot parse condition: {condition}")
 
         col, op, val = match.groups()
+        if col not in self.df.columns:
+            raise ValueError(f"Unknown column in condition: {col}")
         val = float(val)
 
         if op == ">":

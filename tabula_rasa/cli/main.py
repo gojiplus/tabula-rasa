@@ -12,6 +12,7 @@ from .. import (
     Query,
 )
 from ..__version__ import __version__
+from ..core.executor import AGGREGATIONS
 
 
 @click.group()
@@ -61,7 +62,6 @@ def train(data_path, model_name, epochs, train_samples, val_samples, batch_size,
     torch.save(
         {
             "model_state_dict": model.state_dict(),
-            "sketch": sketch,
             "config": {"model_name": model_name},
         },
         output,
@@ -82,7 +82,7 @@ def train(data_path, model_name, epochs, train_samples, val_samples, batch_size,
 @click.option("--column", help="Column to aggregate")
 @click.option(
     "--aggregation",
-    type=click.Choice(["mean", "sum", "count", "std", "min", "max", "percentile"]),
+    type=click.Choice(AGGREGATIONS),
     help="Aggregation to apply",
 )
 @click.option("--condition", help='Row condition, such as "price > 100"')
@@ -95,35 +95,49 @@ def query(data_path, query_type, column, aggregation, condition, percentile, gro
     as options: --column price --aggregation mean.
     """
     needs = {
-        "aggregate": ("column", "aggregation"),
-        "conditional": ("column", "aggregation", "condition"),
-        "filter": ("condition",),
-        "group_by": ("column", "aggregation", "group_by"),
+        "aggregate": ["column", "aggregation"],
+        "conditional": ["column", "aggregation", "condition"],
+        "filter": ["condition"],
+        "group_by": ["column", "aggregation", "group_by"],
     }[query_type]
+    if "aggregation" in needs and aggregation == "percentile":
+        needs.append("percentile")
     given = {
         "column": column,
         "aggregation": aggregation,
         "condition": condition,
+        "percentile": percentile,
         "group_by": group_by,
     }
+
+    def flags(names):
+        return ", ".join("--" + name.replace("_", "-") for name in names)
+
     missing = [name for name in needs if given[name] is None]
-    if aggregation == "percentile" and percentile is None:
-        missing.append("percentile")
     if missing:
-        flags = ", ".join("--" + name.replace("_", "-") for name in missing)
-        raise click.UsageError(f"--type {query_type} needs {flags}")
+        raise click.UsageError(f"--type {query_type} needs {flags(missing)}")
+    # An option the query does not use would be silently ignored.
+    unused = [name for name, value in given.items() if value is not None and name not in needs]
+    if unused:
+        raise click.UsageError(f"--type {query_type} does not use {flags(unused)}")
 
     df = pd.read_csv(data_path)
-    result = AdvancedQueryExecutor(df).execute(
-        Query(
-            query_type=query_type,
-            target_column=column,
-            aggregation=aggregation,
-            condition=condition,
-            percentile=percentile,
-            group_by=group_by,
+    for name in ("column", "group_by"):
+        if given[name] is not None and given[name] not in df.columns:
+            raise click.UsageError(f"{flags([name])}: no column named {given[name]!r}")
+    try:
+        result = AdvancedQueryExecutor(df).execute(
+            Query(
+                query_type=query_type,
+                target_column=column,
+                aggregation=aggregation,
+                condition=condition,
+                percentile=percentile,
+                group_by=group_by,
+            )
         )
-    )
+    except ValueError as error:
+        raise click.UsageError(str(error)) from error
     click.echo(result)
 
 
@@ -134,7 +148,8 @@ def query(data_path, query_type, column, aggregation, condition, percentile, gro
 def inference(model_path, data_path, question):
     """Answer a question about a CSV file with a trained model."""
     click.echo(f"Loading model from {model_path}...")
-    checkpoint = torch.load(model_path, map_location="cpu")
+    # Only tensors and plain values: a checkpoint must not run code on load.
+    checkpoint = torch.load(model_path, map_location="cpu", weights_only=True)
 
     model = ProductionTableQA(model_name=checkpoint["config"]["model_name"], stat_dim=768)
     model.load_state_dict(checkpoint["model_state_dict"])

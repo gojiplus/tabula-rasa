@@ -1,6 +1,7 @@
 """Tests for query executor."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from tabula_rasa import AdvancedQueryExecutor, Query
@@ -103,3 +104,57 @@ class TestAdvancedQueryExecutor:
 
         with pytest.raises(ValueError):
             executor.execute(query)
+
+
+class TestAggregationRules:
+    """One set of aggregations, with one meaning, for every query that takes one."""
+
+    def test_a_group_by_count_counts_rows_like_the_other_types(self):
+        df = pd.DataFrame({"g": ["a", "a"], "x": [1.0, None]})
+        count = Query("group_by", "x", "count", group_by="g")
+
+        assert AdvancedQueryExecutor(df).execute(count) == {"a": 2}
+        assert AdvancedQueryExecutor(df).execute(Query("aggregate", "x", "count")) == 2
+
+    def test_percentiles_of_subsets(self):
+        df = pd.DataFrame({"g": ["a", "a", "a", "b"], "x": [1.0, 2.0, 9.0, 4.0]})
+        executor = AdvancedQueryExecutor(df)
+
+        grouped = executor.execute(
+            Query("group_by", "x", "percentile", percentile=0.5, group_by="g")
+        )
+        conditional = executor.execute(
+            Query("conditional", "x", "percentile", condition="x < 5", percentile=0.5)
+        )
+
+        assert grouped == {"a": 2.0, "b": 4.0}
+        assert conditional == 2.0
+
+    def test_grouped_sums_keep_integers_exact(self):
+        df = pd.DataFrame({"g": ["a"], "x": [9007199254740993]})
+
+        result = AdvancedQueryExecutor(df).execute(Query("group_by", "x", "sum", group_by="g"))
+
+        assert result == {"a": 9007199254740993}
+
+    def test_grouped_mean_of_a_nullable_column(self):
+        # Group b has no values at all; its mean is missing, not a crash.
+        df = pd.DataFrame({"g": ["a", "a", "b"], "x": pd.Series([1, pd.NA, pd.NA], dtype="Int64")})
+
+        result = AdvancedQueryExecutor(df).execute(Query("group_by", "x", "mean", group_by="g"))
+
+        assert result["a"] == 1.0
+        assert pd.isna(result["b"])
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            Query("group_by", "x", "median", group_by="g"),
+            Query("group_by", "x", "percentile", group_by="g"),
+        ],
+    )
+    def test_a_bad_aggregation_is_an_error_even_with_no_groups(self, query):
+        df = pd.DataFrame({"g": [None], "x": [2.0]})
+
+        with pytest.raises(ValueError, match="ggregation|percentile"):
+            AdvancedQueryExecutor(df).execute(query)
