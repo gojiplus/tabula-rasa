@@ -81,7 +81,8 @@ class AdvancedQueryExecutor:
 
     def _execute_group_by(self, query: Query) -> dict:
         """Execute group-by aggregation."""
-        grouped = self.df.groupby(query.group_by)[query.target_column]
+        # Rows whose group is blank form their own group rather than vanishing.
+        grouped = self.df.groupby(query.group_by, dropna=False)[query.target_column]
         # pandas' own grouped reductions: exact integer sums, compensated
         # float sums, and nullable columns, which a per-group Python loop lost.
         if query.aggregation == "percentile":
