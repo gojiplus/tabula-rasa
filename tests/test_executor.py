@@ -116,6 +116,17 @@ class TestAggregationRules:
         assert AdvancedQueryExecutor(df).execute(count) == {"a": 2}
         assert AdvancedQueryExecutor(df).execute(Query("aggregate", "x", "count")) == 2
 
+    @pytest.mark.parametrize(("aggregation", "blank_group"), [("count", 1), ("sum", 30.0)])
+    def test_rows_with_a_blank_group_are_kept(self, aggregation, blank_group):
+        df = pd.DataFrame({"g": ["a", "a", None, "b"], "x": [10.0, None, 30.0, 5.0]})
+        result = AdvancedQueryExecutor(df).execute(
+            Query("group_by", "x", aggregation, group_by="g")
+        )
+
+        named = {("<blank>" if pd.isna(key) else key): value for key, value in result.items()}
+        assert named["<blank>"] == blank_group
+        assert set(named) == {"a", "b", "<blank>"}
+
     def test_percentiles_of_subsets(self):
         df = pd.DataFrame({"g": ["a", "a", "a", "b"], "x": [1.0, 2.0, 9.0, 4.0]})
         executor = AdvancedQueryExecutor(df)

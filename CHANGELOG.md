@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (mean, sum, count, std, min, max, percentile). Conditional queries took only
   mean, count and std, and group-by only mean, count and sum. A group-by count
   now counts rows, as the other query types do, rather than non-missing values.
+  Rows whose group-by value is blank form their own group; they were dropped.
   An unknown aggregation is rejected before the query runs, even when a
   group-by has no groups.
 - Checkpoints no longer store the training table's sketch, which inference
