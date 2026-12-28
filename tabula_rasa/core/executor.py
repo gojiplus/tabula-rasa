@@ -8,7 +8,8 @@ import pandas as pd
 
 AGGREGATIONS = ("mean", "sum", "count", "std", "min", "max", "percentile")
 _NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
-_CONDITION = re.compile(rf"(\w+)\s*(>=|<=|==|!=|>|<)\s*({_NUMBER})")
+_TEXT = r"""(?:'[^'\r\n]*'|"[^"\r\n]*")"""
+_CONDITION = re.compile(rf"(\w+)\s*(>=|<=|==|!=|>|<)\s*({_NUMBER}|{_TEXT})")
 
 
 @dataclass
@@ -140,7 +141,9 @@ class AdvancedQueryExecutor:
         Parse condition string into boolean mask.
 
         Args:
-            condition: String like "column > 10" or "price <= 1.5e2"
+            condition: One comparison, such as ``price <= 1.5e2`` or ``region == 'West'``.
+                Text comparisons allow == and != with single or double quotes.
+                Missing values never match. Numeric categories compare by label.
 
         Returns:
             Boolean Series mask
@@ -158,19 +161,46 @@ class AdvancedQueryExecutor:
         col, op, val = match.groups()
         if col not in self.df.columns:
             raise ValueError(f"Unknown column in condition: {col}")
+        values = self.df[col]
+        # A categorical column can have numeric or text labels.
+        labels = values.cat.categories if isinstance(values.dtype, pd.CategoricalDtype) else values
+        kind = pd.api.types.infer_dtype(labels, skipna=True)
+        if val.startswith(("'", '"')):
+            if op not in ("==", "!=") or kind not in ("string", "empty"):
+                raise ValueError(f"Expected == or != on a text column in condition: {condition}")
+            label = val[1:-1]
+            matches = values.eq(label) if op == "==" else values.ne(label)
+            return values.notna() & matches
+        if kind == "string":
+            raise ValueError(f"Quote the text value in condition: {condition}")
+
+        if kind not in (
+            "integer",
+            "floating",
+            "mixed-integer-float",
+            "decimal",
+            "boolean",
+            "empty",
+        ):
+            raise ValueError(f"Expected a numeric column in condition: {condition}")
+        if isinstance(values.dtype, pd.CategoricalDtype):
+            # Compare numeric labels independently of the category order.
+            values = values.astype(object)
+
         val = float(val)
 
         if op == ">":
-            return self.df[col] > val
+            return values > val
         elif op == "<":
-            return self.df[col] < val
+            return values < val
         elif op == ">=":
-            return self.df[col] >= val
+            return values >= val
         elif op == "<=":
-            return self.df[col] <= val
+            return values <= val
         elif op == "==":
-            return self.df[col] == val
+            return values == val
         elif op == "!=":
-            return self.df[col] != val
+            # NaN != val is true, while nullable numbers propagate NA.
+            return values.notna() & (values != val)
         else:
             raise ValueError(f"Unknown operator: {op}")

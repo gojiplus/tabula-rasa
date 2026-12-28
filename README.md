@@ -8,48 +8,32 @@
 
 ## Overview
 
-This project teaches language models to accurately answer questions about tabular data. The core challenge is that large tables cannot fit into an LLM's context window, yet we need the model to provide precise, numerical answers without hallucinating. This system solves that problem through a combination of data compression, statistical modeling, and grounded learning.
+Tabula Rasa trains a language model to estimate numerical answers from a statistical summary of a table. Training examples use results calculated on the original rows. The model sees a question and a summary at prediction time, so it can miss distinctions that matter for the answer.
 
-**The Problem**: Imagine you have a 20,000-row sales dataset and want to ask "What's the average revenue when region is 'West'?" Standard LLMs struggle because:
-- The full table is too large to include in the prompt
-- Models tend to hallucinate plausible-sounding but incorrect numbers
-- There's no guarantee the answer reflects actual data
+For example, suppose you have a 20,000-row sales table and want the average revenue in the West. Use `query` to calculate it directly from the rows, without a model.
 
-**Our Solution**: We compress the table into a compact "statistical sketch" that preserves its essential properties, then train a neural model to answer questions by learning from actual query executions on the real data. This ensures answers are grounded in reality, not invented.
+```bash
+tabula-rasa query sales.csv --type conditional --column revenue \
+  --aggregation mean --condition "region == 'West'"
+```
 
-## Key Benefits
-
-- **Massive Compression**: Reduce tables from megabytes to kilobytes (50-200x smaller) while preserving statistical structure
-- **No Hallucination**: Model learns from actual query results, ensuring answers match real data
-- **Production Ready**: Built on the T5 transformer with robust training, confidence estimation, and query routing
-- **Works Across Domains**: Same architecture handles diverse datasets (sales, medical, housing, etc.)
-- **Fast Inference**: Statistical sketches enable quick question answering without scanning entire tables
+The sketch records how often each region occurs, but it omits which revenues belong to each region. A [regression test](tests/test_executor.py) holds revenues at 1 through 20,000 and assigns the lowest 8,000 to the West in one table and the highest 8,000 in another. Both tables produce the same sketch. The executor returns 4,000.5 and 16,000.5, respectively. A fixed model given the same sketch and question cannot distinguish the two tables.
 
 ## How It Works
 
 ### The Three-Stage Pipeline
 
-**Stage 1: Compress the Table**
+**Stage 1. Compress the table**
 
-Instead of storing every row, we extract a "statistical sketch" that captures the table's essential properties:
+The sketch stores column summaries, category frequencies, and selected relationships between numeric columns. The current [statistical encoder](tabula_rasa/models/encoders.py) reads 15 features per numeric column. It does not use category frequencies, column names, or the joint summaries.
 
-- **For each column**: Calculate summary statistics (mean, median, spread, shape of distribution, outliers)
-- **Between columns**: Measure how columns relate to each other (correlations, dependencies)
-- **Joint behavior**: Model the complete multivariate distribution using Gaussian copulas (explained below)
+**Stage 2. Generate training examples**
 
-Think of this like taking a detailed "fingerprint" of your data. A 20,000-row table might compress from 5MB to just 50KB, yet we preserve enough information to answer most statistical queries.
+1. Generate questions about numeric columns, such as "What is the mean price when quantity > 100?"
+2. Run each structured query on the original table to get a training label.
+3. Train the T5-based model to predict the label from the question and the sketch.
 
-**Stage 2: Ground the Model in Reality**
-
-Here's where we prevent hallucination. During training:
-
-1. **Generate diverse questions**: "What's the average price?", "What's the mean sales when region is West?", etc.
-2. **Execute on real data**: Run each query on the actual table to get the true answer
-3. **Train the model**: Teach a neural network (T5-based) to predict these real answers using only the statistical sketch and question
-
-The model never invents numbers - it learns patterns from actual query results. If the training data shows "average price is $127.50," the model learns to predict that, not some hallucinated value.
-
-**Stage 3: Answer Questions**
+**Stage 3. Estimate answers**
 
 When you ask a question:
 
@@ -57,7 +41,7 @@ When you ask a question:
 2. A statistical encoder processes the table's sketch
 3. A fusion layer combines both to predict the answer, along with a confidence score
 
-The model outputs not just an answer, but also how confident it is, allowing you to trust high-confidence predictions and verify low-confidence ones.
+The confidence score is trained to track one minus the relative error, floored at zero. A high score does not guarantee a correct answer. Check important predictions against the rows.
 
 ### Key Technical Components
 
@@ -65,12 +49,10 @@ The model outputs not just an answer, but also how confident it is, allowing you
 
 A statistical sketch is a compact representation that captures:
 
-- **Univariate statistics**: For each column, we store mean, standard deviation, quantiles (10th, 25th, 50th, 75th, 90th), skewness (asymmetry), kurtosis (tail heaviness), and outlier indicators
+- **Univariate statistics**: For each numeric column, we store mean, standard deviation, quantiles (10th, 25th, 50th, 75th, 90th), skewness (asymmetry), kurtosis (tail heaviness), and outlier indicators
 - **Distribution shape**: We automatically detect whether data is normally distributed, skewed, heavy-tailed, etc.
 - **Relationships**: Correlations between every pair of numeric columns (both Pearson and Spearman for robustness)
-- **Conditional patterns**: Pre-computed statistics for common filtering conditions
-
-This compression is lossy but intelligent - we discard individual data points while preserving the statistical properties needed to answer aggregate queries.
+- **Conditional patterns**: For numeric pairs, the sketch stores means at or below selected quartile thresholds when more than ten rows qualify.
 
 **Gaussian Copulas: Modeling Dependencies**
 
@@ -78,19 +60,8 @@ This is the most sophisticated component. A Gaussian copula separates "what valu
 
 1. **Transform each column** to a standard scale (using rank-based normalization)
 2. **Estimate the correlation structure** between transformed columns using Ledoit-Wolf shrinkage (a robust method that works even with limited data)
-3. **Use this to answer conditional queries**: When someone asks "What's the average of X when Y > 100?", we can sample from the joint distribution to estimate the answer
 
-Think of it like understanding that height and weight are correlated, but being able to separate "the distribution of heights" from "the fact that taller people tend to weigh more." This separation makes the model more flexible and accurate.
-
-**Execution Grounding: Learning from Truth**
-
-The training process is crucial. Instead of learning from human-labeled examples, we:
-
-1. **Auto-generate training queries**: Create 500-1000 questions like "What's the mean of column X?", "What's the sum of Y when Z > threshold?", etc.
-2. **Execute each query**: Run it on the real table using pandas/numpy to get the ground truth answer
-3. **Train to match reality**: The neural model learns to predict these actual results using only the sketch
-
-This is called "execution grounding" - the model is grounded in what actually executing the query returns, not what sounds plausible. This eliminates hallucination for supported query types.
+These summaries describe numeric dependence. The prediction code does not sample from the copula.
 
 **Multi-Modal Neural Architecture**
 
@@ -101,10 +72,10 @@ The model combines two encoders:
 
 These are fused together and passed to three prediction heads:
 - **Answer head**: Predicts the numerical answer
-- **Confidence head**: Estimates how reliable the answer is (0-100%)
+- **Confidence head**: Predicts a score between 0 and 1 based on relative error
 - **Query type head**: Classifies what kind of query this is (aggregate, filter, conditional, etc.)
 
-The multi-task learning helps the model learn robust representations.
+The model trains jointly on answer error, a confidence target, and query type.
 
 ## Installation
 
@@ -166,7 +137,7 @@ tabula-rasa analyze data.csv
 # Train a model
 tabula-rasa train data.csv --epochs 10 --output model.pt
 
-# Answer a question about data.csv with a trained model
+# Estimate an answer from the sketch of data.csv with a trained model
 tabula-rasa inference model.pt data.csv "What is the average price?"
 
 # Execute a structured query directly on a CSV file (without training)
@@ -207,11 +178,13 @@ best_loss, history = trainer.train(n_epochs=10, n_train_samples=1000)
 # Ask questions
 model.eval()
 output = model("What is the average sales?", sketch)
-print(f"Answer: {output['answer'].item():.2f}")
-print(f"Confidence: {output['confidence'].item():.2%}")
+print(f"Estimate: {output['answer'].item():.2f}")
+print(f"Confidence score: {output['confidence'].item():.2f}")
 ```
 
 ## What Queries Can It Answer?
+
+The examples below describe questions you can express with `Query` or the `query` command. The `inference` command accepts free text and predicts an answer. For a text condition, supply one case-sensitive comparison with a quoted value, such as `region == 'West'` or `status != "closed"`. Numeric conditions use unquoted numbers and compare numeric categories by label. Rows with a missing value in the filtered column never match, even with `!=`.
 
 ### Aggregate Queries
 Calculate summary statistics over the entire table:
@@ -246,28 +219,15 @@ Find distribution quantiles:
 "What is the 90th percentile of salary?"
 ```
 
-## Performance
+## Checking Predictions
 
-The system achieves reliable accuracy across diverse datasets:
-
-| Dataset | Rows | Columns | Mean Error | Median Error | Compression |
-|---------|------|---------|------------|--------------|-------------|
-| Wine Quality | 178 | 14 | 5-10% | 3-7% | ~100x |
-| Diabetes | 442 | 11 | 8-12% | 5-9% | ~120x |
-| California Housing | 20,640 | 9 | 6-11% | 4-8% | ~180x |
-| Breast Cancer | 569 | 31 | 7-13% | 5-10% | ~150x |
-
-**Key Observations**:
-- Errors are typically in the 5-12% range for aggregate queries
-- Median errors are lower than mean errors (occasional outliers)
-- Compression ratios scale with table size
-- Confidence estimates are well-calibrated (high confidence → high accuracy)
+Compare predictions with the executor on tables held out of training. Holding out questions about the same table tests a different ability. Include tables with identical column distributions and different group assignments, as in the West example above. Report error separately for each query type and check high-confidence predictions too.
 
 ## Technical Architecture
 
 ### Statistical Sketch Details
 
-For each numeric column, we extract 15 features:
+The sketch stores these summaries for numeric columns:
 - Central tendency: mean, median
 - Dispersion: standard deviation, IQR
 - Distribution shape: skewness, kurtosis
@@ -279,13 +239,12 @@ For each numeric column, we extract 15 features:
 For column relationships:
 - Pearson correlations (linear relationships)
 - Spearman correlations (monotonic relationships)
-- Mutual information (non-linear dependencies)
 - Gaussian copula parameters (joint distribution)
 
 ### Neural Model Architecture
 
 **Statistical Encoder**:
-- Input: 15 features per column × N columns
+- Input: 15 features per numeric column
 - Multi-head attention pooling over columns
 - Handles variable-length column lists
 - Output: 768-dimensional table representation
@@ -314,7 +273,7 @@ For column relationships:
 - **Epochs**: 8-10 (early stopping prevents overtraining)
 - **Loss function**: Multi-task weighted sum
   - Answer MSE: Minimize prediction error
-  - Confidence MSE: Calibrate confidence estimates
+  - Confidence MSE: Predict the relative-error score
   - Query type Cross-Entropy: Improve query classification
 - **Gradient clipping**: 1.0 (stabilizes training)
 - **Training data**: 500-1000 auto-generated queries per dataset
@@ -324,9 +283,9 @@ For column relationships:
 
 ### Current Limitations
 
-- **Numeric queries only**: Doesn't yet support categorical aggregations (e.g., "What's the most common category?")
+- The training generator uses numeric columns. The executor can filter or group by text, but cannot compute the most common category.
 - **Single table**: No support for joins across multiple tables
-- **Supported query types**: Limited to aggregations, filters, and conditionals
+- The executor supports aggregations, filters, conditional aggregations, and grouping by one column.
 - **Training data**: Requires generating sufficient training samples per dataset
 - **Column name matching**: Questions must reference actual column names (no fuzzy matching yet)
 

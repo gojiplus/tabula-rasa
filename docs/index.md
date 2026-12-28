@@ -2,15 +2,7 @@
 
 **Production Table Knowledge LLM: Teaching LLMs to accurately answer questions about tabular data**
 
-Tabula Rasa is a machine learning framework designed to help large language models (LLMs) accurately understand and answer questions about tabular data. Built on modern transformer architectures, it provides tools for training, evaluation, and deployment of table-aware language models.
-
-## Features
-
-- 🎯 **Table-Aware LLMs**: Specialized models for understanding tabular data
-- 🚀 **Modern Architecture**: Built on PyTorch and Transformers
-- 📊 **Comprehensive Evaluation**: Tools for assessing model performance on table QA tasks
-- 🔧 **Easy Integration**: Simple API for training and inference
-- 📈 **Production Ready**: Optimized for deployment in production environments
+Use structured queries to calculate results on a table's rows. A trained model can also estimate answers from a compact sketch. The sketch omits the association between category labels and individual numeric values, so use the rows for questions such as average revenue by region.
 
 ## Quick Start
 
@@ -31,24 +23,12 @@ pip install -e ".[dev]"
 ### Basic Usage
 
 ```python
-from tabula_rasa import TabulaRasa
+import pandas as pd
+from tabula_rasa import AdvancedQueryExecutor, Query
 
-# Initialize the model
-model = TabulaRasa()
-
-# Process tabular data
-table = {
-    "columns": ["Name", "Age", "City"],
-    "rows": [
-        ["Alice", 30, "New York"],
-        ["Bob", 25, "San Francisco"],
-    ]
-}
-
-# Ask a question
-question = "What is Alice's age?"
-answer = model.answer(question, table)
-print(answer)  # Output: 30
+sales = pd.DataFrame({"region": ["West", "East", "West"], "revenue": [10, 500, 30]})
+query = Query("conditional", "revenue", "mean", "region == 'West'")
+print(AdvancedQueryExecutor(sales).execute(query))  # 20.0
 ```
 
 ## Contents
