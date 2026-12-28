@@ -143,7 +143,7 @@ class AdvancedQueryExecutor:
         Args:
             condition: One comparison, such as ``price <= 1.5e2`` or ``region == 'West'``.
                 Text comparisons allow == and != with single or double quotes.
-                Missing text values satisfy neither comparison.
+                Missing values never match. Numeric categories compare by label.
 
         Returns:
             Boolean Series mask
@@ -174,6 +174,19 @@ class AdvancedQueryExecutor:
         if kind == "string":
             raise ValueError(f"Quote the text value in condition: {condition}")
 
+        if kind not in (
+            "integer",
+            "floating",
+            "mixed-integer-float",
+            "decimal",
+            "boolean",
+            "empty",
+        ):
+            raise ValueError(f"Expected a numeric column in condition: {condition}")
+        if isinstance(values.dtype, pd.CategoricalDtype):
+            # Compare numeric labels independently of the category order.
+            values = values.astype(object)
+
         val = float(val)
 
         if op == ">":
@@ -187,6 +200,7 @@ class AdvancedQueryExecutor:
         elif op == "==":
             return values == val
         elif op == "!=":
-            return values != val
+            # NaN != val is true, while nullable numbers propagate NA.
+            return values.notna() & (values != val)
         else:
             raise ValueError(f"Unknown operator: {op}")

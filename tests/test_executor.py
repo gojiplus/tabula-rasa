@@ -218,3 +218,25 @@ class TestTextConditions:
         executor = AdvancedQueryExecutor(pd.DataFrame({"revenue": [10], "region": ["West"]}))
         with pytest.raises(ValueError, match="condition"):
             executor.execute(Query("filter", condition=condition))
+
+
+@pytest.mark.parametrize("dtype", ["float64", "Float64", "Int64", "category", "object"])
+def test_missing_numbers_do_not_match_inequality(dtype):
+    x = pd.Series([1, 2, None], dtype=dtype)
+    executor = AdvancedQueryExecutor(pd.DataFrame({"x": x, "y": [10, 20, 90]}))
+    assert executor.execute(Query("filter", condition="x != 1")) == 1
+    assert executor.execute(Query("conditional", "y", "mean", "x != 1")) == 20
+
+
+@pytest.mark.parametrize("x", [pd.to_datetime(["2020-01-01"]), ["West", 10]])
+@pytest.mark.parametrize("condition", ["x > 5", "x != 5"])
+def test_rejects_non_numeric_columns(x, condition):
+    executor = AdvancedQueryExecutor(pd.DataFrame({"x": x}))
+    with pytest.raises(ValueError, match="condition"):
+        executor.execute(Query("filter", condition=condition))
+
+
+def test_numeric_category_compares_labels():
+    x = pd.Categorical([10, 20, None], categories=[20, 10])
+    executor = AdvancedQueryExecutor(pd.DataFrame({"x": x}))
+    assert executor.execute(Query("filter", condition="x > 15")) == 1

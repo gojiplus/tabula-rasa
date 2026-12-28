@@ -184,7 +184,7 @@ print(f"Confidence score: {output['confidence'].item():.2f}")
 
 ## What Queries Can It Answer?
 
-The examples below describe questions you can express with `Query` or the `query` command. The `inference` command accepts free text and predicts an answer. For a text condition, supply one case-sensitive comparison with a quoted value, such as `region == 'West'` or `status != "closed"`. Rows with missing labels match neither comparison. Numeric conditions use unquoted numbers.
+The examples below describe questions you can express with `Query` or the `query` command. The `inference` command accepts free text and predicts an answer. For a text condition, supply one case-sensitive comparison with a quoted value, such as `region == 'West'` or `status != "closed"`. Numeric conditions use unquoted numbers and compare numeric categories by label. Rows with a missing value in the filtered column never match, even with `!=`.
 
 ### Aggregate Queries
 Calculate summary statistics over the entire table:
