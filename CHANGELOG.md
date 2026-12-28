@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Structured filters and conditional queries accept quoted text for equality
+  and inequality. Missing labels match neither comparison. The README shows how
+  to calculate a group mean on the rows and explains the limits of estimates
+  from a sketch.
 - `tabula-rasa query` executes a structured query given as options, such as
   `--column price --aggregation mean`. It accepted a free-text question,
   printed it back, and computed nothing.
@@ -28,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not the table the model was trained on.
 - `query` rejects an option its `--type` does not use. `--condition` with the
   default aggregate type used to be ignored, printing the unconditional answer.
-- Conditions must match `column op number` in full. `price > 1e2` was read as
+- Numeric conditions must match `column op number` in full. `price > 1e2` was read as
   `price > 1`, a second clause was dropped, and a negative threshold was an
   error, which also dropped those questions from generated training data.
 - A conditional count with no matching rows was NaN; it is 0. Other

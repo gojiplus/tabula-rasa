@@ -245,3 +245,23 @@ def test_a_trained_model_answers_about_another_csv(tmp_path):
     assert result.exit_code == 0, result.output
     answer = float(result.output.split("Answer: ")[1].split()[0])
     assert math.isfinite(answer)
+
+
+def test_conditional_mean_on_a_text_column(tmp_path):
+    path = tmp_path / "sales.csv"
+    path.write_text("revenue,region\n10,West\n30,West\n500,East\n,West\n")
+    result = run(
+        "query",
+        path,
+        "--type",
+        "conditional",
+        "--column",
+        "revenue",
+        "--aggregation",
+        "mean",
+        "--condition",
+        "region == 'West'",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == "20.0"

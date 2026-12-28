@@ -85,7 +85,7 @@ def train(data_path, model_name, epochs, train_samples, val_samples, batch_size,
     type=click.Choice(AGGREGATIONS),
     help="Aggregation to apply",
 )
-@click.option("--condition", help='Row condition, such as "price > 100"')
+@click.option("--condition", help="One comparison, such as price > 100 or region == 'West'")
 @click.option("--percentile", type=click.FloatRange(0, 1), help="Quantile for percentile")
 @click.option("--group-by", help="Column to group by")
 def query(data_path, query_type, column, aggregation, condition, percentile, group_by):
