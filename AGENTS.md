@@ -128,8 +128,8 @@ Current limitations: Numeric queries only, single table, no categorical aggregat
 - Comprehensive ruff rule set including import sorting
 
 **Dependencies**:
-- Python 3.11+ required
+- Python 3.14+ required
 - Core: numpy, pandas, scipy, scikit-learn, torch, transformers
 - Development: pytest, ruff, pre-commit, uv
 
-**CI/CD**: GitHub Actions runs tests on Ubuntu/macOS/Windows with Python 3.11-3.13, includes lint checking and coverage reporting.
+**CI/CD**: GitHub Actions runs tests on Ubuntu/macOS/Windows with Python 3.14, includes lint checking and coverage reporting.
