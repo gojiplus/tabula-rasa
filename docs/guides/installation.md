@@ -2,7 +2,7 @@
 
 ## Requirements
 
-Tabula Rasa requires Python 3.11 or later. We recommend using a virtual environment to manage dependencies.
+Tabula Rasa requires Python 3.14 or later. We recommend using a virtual environment to manage dependencies.
 
 ## Standard Installation
 
